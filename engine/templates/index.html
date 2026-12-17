@@ -1,0 +1,821 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NetMonitor — Multi-NIC Real-Time Packet Analyzer</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%236366f1'/%3E%3Cstop offset='100%25' stop-color='%2306b6d4'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M5 16h4l3-8 4 16 3-8h8' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="bg-grid"></div>
+    <div class="bg-glow-1"></div>
+    <div class="bg-glow-2"></div>
+
+    <div class="container">
+        <header class="glass">
+            <div class="brand">
+                <div class="brand-mark">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M3 12h3l3-8 4 16 3-8h5"/>
+                    </svg>
+                </div>
+                <div>
+                    <div class="brand-title">
+                        NetMonitor
+                        <span class="brand-badge">MULTI-NIC ENGINE</span>
+                    </div>
+                    <div class="brand-sub">Full-spectrum IPv4, IPv6, L2 &amp; transport packet telemetry</div>
+                </div>
+            </div>
+            <div class="header-right">
+                <div class="rate-pill">
+                    Rate: <strong id="pktRate">0 pkt/s</strong>
+                </div>
+                <select id="refreshRate" class="refresh-select" title="Dashboard refresh interval" onchange="updateRefreshInterval()">
+                    <option value="1000">Refresh: 1s</option>
+                    <option value="1500" selected>Refresh: 1.5s</option>
+                    <option value="3000">Refresh: 3s</option>
+                </select>
+            </div>
+        </header>
+
+        <section class="hero-banner">
+            <div>
+                <div class="hero-eyebrow"><span class="dot"></span> Live NIC Packet Capture</div>
+                <h1 class="hero-title">Network Traffic <span class="grad">Observatory</span></h1>
+                <p class="hero-sub">Capturing every packet across your Network Interface Cards — IPv4, IPv6, TCP, UDP, QUIC, DNS, ICMP, ICMPv6, ARP &amp; Link-Layer frames in real time.</p>
+            </div>
+            <div class="proto-chips">
+                <span class="proto-chip">IPv4 + IPv6</span>
+                <span class="proto-chip">TCP / QUIC</span>
+                <span class="proto-chip">DNS / mDNS</span>
+                <span class="proto-chip">ICMP / ICMPv6</span>
+                <span class="proto-chip">ARP / L2</span>
+            </div>
+        </section>
+
+        <section class="glass control-deck">
+            <div class="status-block">
+                <div class="status-dot" id="statusPulse"></div>
+                <div>
+                    <div class="status-label">Capture Engine</div>
+                    <div class="status-value" id="statusValue">Monitoring Stopped</div>
+                    <div class="status-sub" id="activeIfaceText">Select a NIC or All Interfaces</div>
+                </div>
+            </div>
+
+            <div class="nic-picker-wrap">
+                <span class="nic-picker-label">NIC</span>
+                <select id="ifaceSelect" class="nic-select" title="Choose Network Interface Card">
+                    <option value="ALL">All Network Interfaces (All NICs)</option>
+                </select>
+                <button class="icon-btn" onclick="loadInterfaces()" title="Refresh NIC list">↻</button>
+            </div>
+
+            <div class="button-row">
+                <button class="btn primary" onclick="startMonitoring()">
+                    <span>▶</span> Start Capture
+                </button>
+                <button class="btn danger" onclick="stopMonitoring()">
+                    <span>■</span> Stop
+                </button>
+                <button class="btn" onclick="loadPrevious()">
+                    <span>⟲</span> Load Previous
+                </button>
+                <a class="btn" href="/export" title="Download traffic_data.csv">
+                    <span>↓</span> Export CSV
+                </a>
+                <button class="btn" onclick="clearDisplay()">
+                    <span>⟳</span> Clear
+                </button>
+            </div>
+        </section>
+
+        <section class="stats-grid">
+            <div class="glass stat-card" data-k="total">
+                <div class="stat-top">
+                    <span class="stat-name">Total Packets</span>
+                    <span class="stat-icon">⬢</span>
+                </div>
+                <div class="stat-num" id="totalPackets">0</div>
+                <div class="stat-foot">
+                    <span id="ipMixText">IPv4: 0 · IPv6: 0</span>
+                </div>
+            </div>
+            <div class="glass stat-card" data-k="tcp">
+                <div class="stat-top">
+                    <span class="stat-name">TCP</span>
+                    <span class="stat-icon">↔</span>
+                </div>
+                <div class="stat-num" id="tcpCount">0</div>
+                <div class="mini-bar"><span id="tcpBar"></span></div>
+                <div class="stat-foot"><span>HTTPS / SSH / Streams</span><span id="tcpPct">0%</span></div>
+            </div>
+            <div class="glass stat-card" data-k="udp">
+                <div class="stat-top">
+                    <span class="stat-name">UDP / QUIC</span>
+                    <span class="stat-icon">→</span>
+                </div>
+                <div class="stat-num" id="udpCount">0</div>
+                <div class="mini-bar"><span id="udpBar"></span></div>
+                <div class="stat-foot"><span>DNS / QUIC / Media</span><span id="udpPct">0%</span></div>
+            </div>
+            <div class="glass stat-card" data-k="icmp">
+                <div class="stat-top">
+                    <span class="stat-name">ICMP / v6</span>
+                    <span class="stat-icon">◈</span>
+                </div>
+                <div class="stat-num" id="icmpCount">0</div>
+                <div class="mini-bar"><span id="icmpBar"></span></div>
+                <div class="stat-foot"><span>Ping &amp; Neighbor Disc.</span><span id="icmpPct">0%</span></div>
+            </div>
+            <div class="glass stat-card" data-k="other">
+                <div class="stat-top">
+                    <span class="stat-name">ARP &amp; Other</span>
+                    <span class="stat-icon">◇</span>
+                </div>
+                <div class="stat-num" id="otherCount">0</div>
+                <div class="mini-bar"><span id="otherBar"></span></div>
+                <div class="stat-foot"><span>L2 / IGMP / Control</span><span id="otherPct">0%</span></div>
+            </div>
+            <div class="glass stat-card" data-k="avg">
+                <div class="stat-top">
+                    <span class="stat-name">Avg Packet Size</span>
+                    <span class="stat-icon">∿</span>
+                </div>
+                <div class="stat-num" id="avgSize">0</div>
+                <div class="stat-foot">
+                    <span>Bytes / pkt</span>
+                    <span id="totalBytesText">0 B total</span>
+                </div>
+            </div>
+        </section>
+
+        <section class="analytics-grid">
+            <div class="glass panel">
+                <div class="panel-head">
+                    <div class="panel-title">Live Traffic Throughput</div>
+                    <div class="panel-sub" id="chartPeakText">Peak: 0 pkt/s</div>
+                </div>
+                <div class="chart-wrap">
+                    <canvas id="trafficChart"></canvas>
+                </div>
+            </div>
+            <div class="glass panel">
+                <div class="panel-head">
+                    <div class="panel-title">Protocol &amp; Service Breakdown</div>
+                    <div class="panel-sub">Click item to filter</div>
+                </div>
+                <div class="proto-bar">
+                    <div class="proto-seg" id="segTcp" style="background: var(--cyan); width: 0%;"></div>
+                    <div class="proto-seg" id="segUdp" style="background: var(--emerald); width: 0%;"></div>
+                    <div class="proto-seg" id="segIcmp" style="background: var(--rose); width: 0%;"></div>
+                    <div class="proto-seg" id="segArp" style="background: var(--amber); width: 0%;"></div>
+                    <div class="proto-seg" id="segOther" style="background: var(--violet); width: 0%;"></div>
+                </div>
+                <div class="proto-legend">
+                    <span class="legend-item"><span class="legend-dot" style="background: var(--cyan)"></span>TCP</span>
+                    <span class="legend-item"><span class="legend-dot" style="background: var(--emerald)"></span>UDP</span>
+                    <span class="legend-item"><span class="legend-dot" style="background: var(--rose)"></span>ICMP/v6</span>
+                    <span class="legend-item"><span class="legend-dot" style="background: var(--amber)"></span>ARP</span>
+                    <span class="legend-item"><span class="legend-dot" style="background: var(--violet)"></span>Other</span>
+                </div>
+                <div class="intel-columns">
+                    <div>
+                        <div class="intel-heading">Top Services</div>
+                        <div class="intel-list" id="topServicesList">
+                            <div class="intel-row"><span class="intel-key">—</span><span class="intel-val">0</span></div>
+                        </div>
+                    </div>
+                    <div>
+                        <div class="intel-heading">Top Talkers</div>
+                        <div class="intel-list" id="topTalkersList">
+                            <div class="intel-row"><span class="intel-key">—</span><span class="intel-val">0</span></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="glass filter-card">
+            <div class="panel-head">
+                <div class="panel-title">Packet Filters &amp; Search</div>
+                <div class="panel-sub" id="filterSummary">Showing all captured packets</div>
+            </div>
+            <div class="filter-grid">
+                <div class="field">
+                    <label for="protocolFilter">Protocol</label>
+                    <select id="protocolFilter" onchange="applyFilter()">
+                        <option value="ALL">All Protocols</option>
+                        <option value="TCP">TCP</option>
+                        <option value="UDP">UDP</option>
+                        <option value="DNS">DNS (TCP/UDP 53)</option>
+                        <option value="ICMP_ALL">ICMP + ICMPv6</option>
+                        <option value="ICMP">ICMP (IPv4)</option>
+                        <option value="ICMPv6">ICMPv6</option>
+                        <option value="ARP">ARP</option>
+                        <option value="OTHER">Other / L2</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="ipVersionFilter">IP Version</label>
+                    <select id="ipVersionFilter" onchange="applyFilter()">
+                        <option value="ALL">All Layers</option>
+                        <option value="IPv4">IPv4</option>
+                        <option value="IPv6">IPv6</option>
+                        <option value="L2">L2 / ARP</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="nicFilter">Captured NIC</label>
+                    <select id="nicFilter" onchange="applyFilter()">
+                        <option value="ALL">All NICs</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="srcIpFilter">Source IP / MAC</label>
+                    <input type="text" id="srcIpFilter" placeholder="e.g. 10.210. or 2409:" onkeydown="handleFilterEnter(event)">
+                </div>
+                <div class="field">
+                    <label for="dstIpFilter">Destination IP / MAC</label>
+                    <input type="text" id="dstIpFilter" placeholder="e.g. 8.8.8.8 or 2001:" onkeydown="handleFilterEnter(event)">
+                </div>
+                <div class="field">
+                    <label for="searchFilter">Search Service / Port / Info</label>
+                    <input type="text" id="searchFilter" placeholder="HTTPS, QUIC, google.com, 443" onkeydown="handleFilterEnter(event)">
+                </div>
+                <div class="filter-acts">
+                    <button class="btn primary sm" onclick="applyFilter()">Apply</button>
+                    <button class="btn sm" onclick="resetFilter()">Reset</button>
+                </div>
+            </div>
+        </section>
+
+        <section class="glass table-card">
+            <div class="table-head">
+                <div class="panel-title">
+                    Captured Packet Stream
+                    <span class="panel-sub" id="tableCountText">(0 shown)</span>
+                </div>
+                <div class="table-head-right">
+                    <button class="btn sm" id="pauseTableBtn" onclick="toggleTablePause()">⏸ Freeze Table</button>
+                    <div class="live-badge" id="liveBadge" style="display:none">
+                        <span class="dot"></span> LIVE CAPTURE
+                    </div>
+                </div>
+            </div>
+            <div class="table-scroll">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Time</th>
+                            <th>NIC</th>
+                            <th>Layer</th>
+                            <th>Source</th>
+                            <th>Destination</th>
+                            <th>Protocol</th>
+                            <th>Ports</th>
+                            <th>Size</th>
+                            <th>Service</th>
+                            <th>Packet Info</th>
+                        </tr>
+                    </thead>
+                    <tbody id="dataTable">
+                        <tr>
+                            <td colspan="10" class="empty">
+                                <strong>No packets displayed yet</strong>
+                                Choose a NIC (or All Network Interfaces) and press Start Capture.
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="log-card">
+            <div class="log-head">
+                <div class="log-head-left">
+                    <div class="term-dots">
+                        <span></span><span></span><span></span>
+                    </div>
+                    <div class="panel-title">System Logs</div>
+                </div>
+                <div class="panel-sub">~/netmonitor</div>
+            </div>
+            <div class="log-body" id="logSection">
+                <div class="log-line ok"><span class="ts">--:--:--</span>NetMonitor Multi-NIC engine initialized</div>
+                <div class="log-line"><span class="ts">--:--:--</span>Ready to capture IPv4, IPv6, TCP, UDP, QUIC, ICMP, ICMPv6, ARP &amp; L2 traffic</div>
+            </div>
+        </section>
+
+        <footer>
+            <strong>NetMonitor</strong> · Multi-NIC Real-Time Network Traffic Observatory
+        </footer>
+    </div>
+
+    <!-- Packet Inspector Modal -->
+    <div class="modal-backdrop" id="packetModal" onclick="closePacketModal(event)">
+        <div class="modal-card" onclick="event.stopPropagation()">
+            <div class="modal-head">
+                <div class="panel-title">Packet Inspector</div>
+                <button class="icon-btn" onclick="closePacketModal()">✕</button>
+            </div>
+            <div class="modal-grid" id="packetModalBody"></div>
+            <div class="modal-actions" id="packetModalActions"></div>
+        </div>
+    </div>
+
+    <script>
+        let refreshTimer = null;
+        let dataSource = 'live';
+        let tablePaused = false;
+        let latestRecords = [];
+        let lastTimeline = [];
+
+        function escapeHtml(val) {
+            return String(val ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function formatBytes(bytes) {
+            if (!bytes || bytes <= 0) return '0 B';
+            const units = ['B', 'KB', 'MB', 'GB'];
+            const idx = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+            const val = bytes / Math.pow(1024, idx);
+            return `${val.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
+        }
+
+        function setStatus(state, text, subtext = '') {
+            const pulse = document.getElementById('statusPulse');
+            const value = document.getElementById('statusValue');
+            const sub = document.getElementById('activeIfaceText');
+            const live = document.getElementById('liveBadge');
+            pulse.className = 'status-dot ' + (state === 'idle' ? '' : state);
+            value.textContent = text;
+            if (subtext) sub.textContent = subtext;
+            live.style.display = state === 'active' ? 'inline-flex' : 'none';
+        }
+
+        function loadInterfaces() {
+            fetch('/interfaces')
+                .then(r => r.json())
+                .then(res => {
+                    const select = document.getElementById('ifaceSelect');
+                    const prev = select.value;
+                    select.innerHTML = '<option value="ALL">All Network Interfaces (All NICs)</option>';
+                    (res.interfaces || []).forEach(nic => {
+                        const opt = document.createElement('option');
+                        opt.value = nic.id;
+                        const tag = nic.is_default ? ' ★' : '';
+                        opt.textContent = `${nic.name}${tag} — ${nic.description} (${nic.ip})`;
+                        select.appendChild(opt);
+                    });
+                    if ([...select.options].some(o => o.value === prev)) {
+                        select.value = prev;
+                    }
+                    if (res.monitoring) {
+                        const activeTxt = (res.active_interfaces || []).join(', ') || 'All NICs';
+                        setStatus('active', 'Capture Active', `Listening on: ${activeTxt}`);
+                        startPolling();
+                        loadData();
+                    }
+                })
+                .catch(() => addLog('Could not enumerate NICs from backend', 'err'));
+        }
+
+        function startPolling() {
+            clearInterval(refreshTimer);
+            const ms = parseInt(document.getElementById('refreshRate').value, 10) || 1500;
+            refreshTimer = setInterval(loadData, ms);
+        }
+
+        function updateRefreshInterval() {
+            if (refreshTimer) {
+                startPolling();
+                addLog(`Refresh interval updated to ${document.getElementById('refreshRate').value}ms`, 'ok');
+            }
+        }
+
+        function startMonitoring() {
+            const iface = document.getElementById('ifaceSelect').value;
+            dataSource = 'live';
+            fetch('/start', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ iface })
+            })
+            .then(async r => {
+                const payload = await r.json();
+                if (!r.ok) throw new Error(payload.error || payload.status || 'Start failed');
+                return payload;
+            })
+            .then(res => {
+                const activeTxt = (res.interfaces || []).join(', ') || 'All NICs';
+                setStatus('active', 'Capture Active', `Listening on: ${activeTxt}`);
+                addLog(`Capturing ALL packets on: ${activeTxt}`, 'ok');
+                (res.warnings || []).forEach(w => addLog(`Skipped adapter — ${w}`, 'warn'));
+                loadData();
+                startPolling();
+            })
+            .catch(err => {
+                setStatus('idle', 'Capture Failed', err.message);
+                addLog(`Failed to start capture: ${err.message}`, 'err');
+            });
+        }
+
+        function stopMonitoring() {
+            fetch('/stop', { method: 'POST' })
+                .then(r => r.json())
+                .then(() => {
+                    clearInterval(refreshTimer);
+                    refreshTimer = null;
+                    setStatus('idle', 'Monitoring Stopped', 'Capture paused — data saved to traffic_data.csv');
+                    addLog('Monitoring stopped and CSV flushed', 'warn');
+                    loadData();
+                })
+                .catch(() => addLog('Error stopping capture', 'err'));
+        }
+
+        function loadPrevious() {
+            dataSource = 'csv';
+            clearInterval(refreshTimer);
+            refreshTimer = null;
+            resetFilterInputs();
+            fetchData(true);
+            setStatus('previous', 'Viewing Previous Session', 'Loaded from traffic_data.csv');
+            addLog('Previous session loaded from traffic_data.csv', 'ok');
+        }
+
+        function clearDisplay() {
+            document.getElementById('dataTable').innerHTML =
+                '<tr><td colspan="10" class="empty"><strong>Display cleared</strong>Captured records remain saved in traffic_data.csv.</td></tr>';
+            ['totalPackets', 'tcpCount', 'udpCount', 'icmpCount', 'otherCount', 'avgSize'].forEach(id => {
+                document.getElementById(id).textContent = '0';
+            });
+            document.getElementById('pktRate').textContent = '0 pkt/s';
+            document.getElementById('totalBytesText').textContent = '0 B total';
+            document.getElementById('ipMixText').textContent = 'IPv4: 0 · IPv6: 0';
+            document.getElementById('tableCountText').textContent = '(0 shown)';
+            lastTimeline = [];
+            drawChart([]);
+            setStatus('refreshed', 'Display Cleared', 'CSV file preserved on disk');
+            addLog('Display cleared — CSV file preserved', 'warn');
+        }
+
+        function toggleTablePause() {
+            tablePaused = !tablePaused;
+            const btn = document.getElementById('pauseTableBtn');
+            btn.textContent = tablePaused ? '▶ Resume Table' : '⏸ Freeze Table';
+            addLog(tablePaused ? 'Packet table updates frozen (capture continues)' : 'Packet table updates resumed', 'ok');
+            if (!tablePaused) updateTable(latestRecords);
+        }
+
+        function resetFilterInputs() {
+            document.getElementById('protocolFilter').value = 'ALL';
+            document.getElementById('ipVersionFilter').value = 'ALL';
+            document.getElementById('nicFilter').value = 'ALL';
+            document.getElementById('srcIpFilter').value = '';
+            document.getElementById('dstIpFilter').value = '';
+            document.getElementById('searchFilter').value = '';
+        }
+
+        function handleFilterEnter(e) {
+            if (e.key === 'Enter') applyFilter();
+        }
+
+        function applyFilter() {
+            fetchData(true);
+        }
+
+        function resetFilter() {
+            resetFilterInputs();
+            fetchData(true);
+            addLog('Filters reset — showing all captured packets', 'ok');
+        }
+
+        function filterByService(serviceName) {
+            document.getElementById('searchFilter').value = serviceName;
+            applyFilter();
+        }
+
+        function filterBySourceIp(ip) {
+            document.getElementById('srcIpFilter').value = ip;
+            applyFilter();
+        }
+
+        function filterByDstIp(ip) {
+            document.getElementById('dstIpFilter').value = ip;
+            applyFilter();
+        }
+
+        function loadData() {
+            fetchData(false);
+        }
+
+        function fetchData(logFilterCount) {
+            const params = new URLSearchParams({
+                protocol: document.getElementById('protocolFilter').value,
+                ip_version: document.getElementById('ipVersionFilter').value,
+                interface: document.getElementById('nicFilter').value,
+                src_ip: document.getElementById('srcIpFilter').value,
+                dst_ip: document.getElementById('dstIpFilter').value,
+                search: document.getElementById('searchFilter').value,
+                source: dataSource,
+                limit: '150',
+            });
+
+            fetch(`/data?${params.toString()}`)
+                .then(r => r.json())
+                .then(result => {
+                    latestRecords = result.data || [];
+                    updateStats(result.stats || {});
+                    syncNicFilterOptions((result.stats || {}).interfaces_seen || []);
+                    if (!tablePaused) {
+                        updateTable(latestRecords);
+                    }
+                    if (logFilterCount) {
+                        addLog(`Filter applied — ${(result.stats || {}).total_packets || 0} matching packets`, 'ok');
+                    }
+                })
+                .catch(() => {});
+        }
+
+        function syncNicFilterOptions(interfacesSeen) {
+            const select = document.getElementById('nicFilter');
+            const current = select.value;
+            const existing = new Set([...select.options].map(o => o.value));
+            interfacesSeen.forEach(name => {
+                if (!existing.has(name)) {
+                    const opt = document.createElement('option');
+                    opt.value = name;
+                    opt.textContent = name;
+                    select.appendChild(opt);
+                }
+            });
+            if ([...select.options].some(o => o.value === current)) {
+                select.value = current;
+            }
+        }
+
+        function updateStats(s) {
+            const total = s.total_packets || 0;
+            const tcp = s.tcp_count || 0;
+            const udp = s.udp_count || 0;
+            const icmp = s.icmp_count || 0;
+            const arp = s.arp_count || 0;
+            const otherTotal = arp + (s.other_count || 0);
+
+            const pct = (val) => total > 0 ? Math.round((val / total) * 100) : 0;
+
+            document.getElementById('totalPackets').textContent = total.toLocaleString();
+            document.getElementById('tcpCount').textContent = tcp.toLocaleString();
+            document.getElementById('udpCount').textContent = udp.toLocaleString();
+            document.getElementById('icmpCount').textContent = icmp.toLocaleString();
+            document.getElementById('otherCount').textContent = otherTotal.toLocaleString();
+            document.getElementById('avgSize').textContent = s.avg_packet_size || 0;
+
+            document.getElementById('ipMixText').textContent = `IPv4: ${s.ipv4_count || 0} · IPv6: ${s.ipv6_count || 0}`;
+            document.getElementById('totalBytesText').textContent = `${formatBytes(s.total_bytes || 0)} total`;
+            document.getElementById('pktRate').textContent = `${s.packets_per_sec || 0} pkt/s`;
+            document.getElementById('filterSummary').textContent = `Matching ${total.toLocaleString()} packets (${formatBytes(s.total_bytes || 0)})`;
+
+            document.getElementById('tcpPct').textContent = `${pct(tcp)}%`;
+            document.getElementById('udpPct').textContent = `${pct(udp)}%`;
+            document.getElementById('icmpPct').textContent = `${pct(icmp)}%`;
+            document.getElementById('otherPct').textContent = `${pct(otherTotal)}%`;
+
+            document.getElementById('tcpBar').style.width = `${pct(tcp)}%`;
+            document.getElementById('udpBar').style.width = `${pct(udp)}%`;
+            document.getElementById('icmpBar').style.width = `${pct(icmp)}%`;
+            document.getElementById('otherBar').style.width = `${pct(otherTotal)}%`;
+
+            // Segmented protocol bar
+            const rawPct = (val) => total > 0 ? (val / total) * 100 : 0;
+            document.getElementById('segTcp').style.width = `${rawPct(tcp)}%`;
+            document.getElementById('segUdp').style.width = `${rawPct(udp)}%`;
+            document.getElementById('segIcmp').style.width = `${rawPct(icmp)}%`;
+            document.getElementById('segArp').style.width = `${rawPct(arp)}%`;
+            document.getElementById('segOther').style.width = `${rawPct(s.other_count || 0)}%`;
+
+            // Top services
+            const svcList = document.getElementById('topServicesList');
+            const services = s.top_services || [];
+            svcList.innerHTML = services.length
+                ? services.map(item => `
+                    <div class="intel-row" onclick="filterByService('${escapeHtml(item.name)}')">
+                        <span class="intel-key">${escapeHtml(item.name)}</span>
+                        <span class="intel-val">${item.count}</span>
+                    </div>
+                `).join('')
+                : '<div class="intel-row"><span class="intel-key">No traffic yet</span><span class="intel-val">0</span></div>';
+
+            // Top talkers
+            const talkList = document.getElementById('topTalkersList');
+            const talkers = s.top_talkers || [];
+            talkList.innerHTML = talkers.length
+                ? talkers.map(item => `
+                    <div class="intel-row" onclick="filterBySourceIp('${escapeHtml(item.ip)}')">
+                        <span class="intel-key" title="${escapeHtml(item.ip)}">${escapeHtml(item.ip)}</span>
+                        <span class="intel-val">${item.count}</span>
+                    </div>
+                `).join('')
+                : '<div class="intel-row"><span class="intel-key">No talkers yet</span><span class="intel-val">0</span></div>';
+
+            lastTimeline = s.timeline || [];
+            drawChart(lastTimeline);
+        }
+
+        function updateTable(data) {
+            const tbody = document.getElementById('dataTable');
+            const countEl = document.getElementById('tableCountText');
+            if (!data || data.length === 0) {
+                countEl.textContent = '(0 shown)';
+                tbody.innerHTML = '<tr><td colspan="10" class="empty"><strong>No matching packets</strong>Try resetting filters or starting live capture.</td></tr>';
+                return;
+            }
+
+            const recent = data.slice().reverse();
+            countEl.textContent = `(${recent.length} latest shown)`;
+            tbody.innerHTML = recent.map((row, idx) => {
+                const protoClass = String(row.Protocol || 'other').toLowerCase();
+                const ipVer = String(row.IP_Version || 'IPv4');
+                const ipVerClass = ipVer.toLowerCase();
+                const ports = (row.Source_Port || row.Destination_Port)
+                    ? `${row.Source_Port} → ${row.Destination_Port}`
+                    : '—';
+
+                return `
+                    <tr onclick="openPacketModal(${idx})">
+                        <td>${escapeHtml(row.Time)}</td>
+                        <td><span class="nic-tag" title="${escapeHtml(row.Interface)}">${escapeHtml(row.Interface)}</span></td>
+                        <td><span class="ip-ver ${escapeHtml(ipVerClass)}">${escapeHtml(ipVer)}</span></td>
+                        <td class="ip-cell" title="${escapeHtml(row.Source_IP)}">${escapeHtml(row.Source_IP)}</td>
+                        <td class="ip-cell" title="${escapeHtml(row.Destination_IP)}">${escapeHtml(row.Destination_IP)}</td>
+                        <td><span class="pill ${escapeHtml(protoClass)}">${escapeHtml(row.Protocol)}</span></td>
+                        <td>${escapeHtml(ports)}</td>
+                        <td>${escapeHtml(row.Packet_Size)} B</td>
+                        <td class="service-cell">${escapeHtml(row.Service)}</td>
+                        <td class="info-cell" title="${escapeHtml(row.Info)}">${escapeHtml(row.Info || '—')}</td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function openPacketModal(reversedIdx) {
+            const recent = latestRecords.slice().reverse();
+            const pkt = recent[reversedIdx];
+            if (!pkt) return;
+
+            const body = document.getElementById('packetModalBody');
+            body.innerHTML = `
+                <div class="kv-box"><div class="kv-label">Timestamp</div><div class="kv-val">${escapeHtml(pkt.Time)}</div></div>
+                <div class="kv-box"><div class="kv-label">Network Interface (NIC)</div><div class="kv-val">${escapeHtml(pkt.Interface)}</div></div>
+                <div class="kv-box"><div class="kv-label">Source IP / MAC</div><div class="kv-val">${escapeHtml(pkt.Source_IP)} (Port ${escapeHtml(pkt.Source_Port)})</div></div>
+                <div class="kv-box"><div class="kv-label">Destination IP / MAC</div><div class="kv-val">${escapeHtml(pkt.Destination_IP)} (Port ${escapeHtml(pkt.Destination_Port)})</div></div>
+                <div class="kv-box"><div class="kv-label">Protocol / Layer</div><div class="kv-val">${escapeHtml(pkt.Protocol)} · ${escapeHtml(pkt.IP_Version)}</div></div>
+                <div class="kv-box"><div class="kv-label">Service &amp; Size</div><div class="kv-val">${escapeHtml(pkt.Service)} · ${escapeHtml(pkt.Packet_Size)} Bytes</div></div>
+                <div class="kv-box full"><div class="kv-label">Packet Summary / Info</div><div class="kv-val">${escapeHtml(pkt.Info || '—')}</div></div>
+            `;
+
+            const actions = document.getElementById('packetModalActions');
+            actions.innerHTML = `
+                <button class="btn sm" onclick="filterBySourceIp('${escapeHtml(pkt.Source_IP)}'); closePacketModal();">Filter Source IP</button>
+                <button class="btn sm" onclick="filterByDstIp('${escapeHtml(pkt.Destination_IP)}'); closePacketModal();">Filter Dest IP</button>
+                <button class="btn primary sm" onclick="closePacketModal()">Close</button>
+            `;
+            document.getElementById('packetModal').classList.add('open');
+        }
+
+        function closePacketModal(event) {
+            if (!event || event.target.id === 'packetModal') {
+                document.getElementById('packetModal').classList.remove('open');
+            }
+        }
+
+        function drawChart(timeline) {
+            const canvas = document.getElementById('trafficChart');
+            if (!canvas) return;
+            const dpr = window.devicePixelRatio || 1;
+            const rect = canvas.getBoundingClientRect();
+            if (rect.width === 0 || rect.height === 0) return;
+
+            canvas.width = rect.width * dpr;
+            canvas.height = rect.height * dpr;
+            const ctx = canvas.getContext('2d');
+            ctx.scale(dpr, dpr);
+
+            const w = rect.width;
+            const h = rect.height;
+            const pad = { top: 16, right: 16, bottom: 26, left: 38 };
+            const plotW = w - pad.left - pad.right;
+            const plotH = h - pad.top - pad.bottom;
+
+            ctx.clearRect(0, 0, w, h);
+
+            const points = timeline && timeline.length ? timeline : [{ time: '--:--:--', count: 0 }];
+            const maxVal = Math.max(5, ...points.map(p => p.count));
+            document.getElementById('chartPeakText').textContent = `Peak: ${Math.max(0, ...points.map(p => p.count))} pkt/s`;
+
+            // Grid lines
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+            ctx.lineWidth = 1;
+            ctx.font = '10px JetBrains Mono, monospace';
+            ctx.fillStyle = '#8b9bb4';
+            for (let i = 0; i <= 4; i++) {
+                const y = pad.top + (plotH * i) / 4;
+                ctx.beginPath();
+                ctx.moveTo(pad.left, y);
+                ctx.lineTo(w - pad.right, y);
+                ctx.stroke();
+                const labelVal = Math.round(maxVal * (1 - i / 4));
+                ctx.fillText(String(labelVal), 4, y + 3);
+            }
+
+            if (points.length === 1) {
+                const y = pad.top + plotH - (points[0].count / maxVal) * plotH;
+                ctx.fillStyle = '#22d3ee';
+                ctx.beginPath();
+                ctx.arc(pad.left + plotW / 2, y, 4, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#8b9bb4';
+                ctx.fillText(points[0].time, pad.left + plotW / 2 - 22, h - 6);
+                return;
+            }
+
+            const coords = points.map((p, idx) => ({
+                x: pad.left + (idx / (points.length - 1)) * plotW,
+                y: pad.top + plotH - (p.count / maxVal) * plotH,
+                time: p.time,
+                count: p.count,
+            }));
+
+            // Gradient fill
+            const grad = ctx.createLinearGradient(0, pad.top, 0, pad.top + plotH);
+            grad.addColorStop(0, 'rgba(34, 211, 238, 0.35)');
+            grad.addColorStop(1, 'rgba(99, 102, 241, 0.02)');
+
+            ctx.beginPath();
+            ctx.moveTo(coords[0].x, pad.top + plotH);
+            coords.forEach(c => ctx.lineTo(c.x, c.y));
+            ctx.lineTo(coords[coords.length - 1].x, pad.top + plotH);
+            ctx.closePath();
+            ctx.fillStyle = grad;
+            ctx.fill();
+
+            // Line stroke
+            ctx.beginPath();
+            coords.forEach((c, idx) => {
+                if (idx === 0) ctx.moveTo(c.x, c.y);
+                else ctx.lineTo(c.x, c.y);
+            });
+            ctx.strokeStyle = '#22d3ee';
+            ctx.lineWidth = 2.2;
+            ctx.stroke();
+
+            // Dots
+            coords.forEach((c, idx) => {
+                if (idx === coords.length - 1 || points.length <= 12) {
+                    ctx.beginPath();
+                    ctx.arc(c.x, c.y, idx === coords.length - 1 ? 4 : 2.5, 0, Math.PI * 2);
+                    ctx.fillStyle = idx === coords.length - 1 ? '#34d399' : '#22d3ee';
+                    ctx.fill();
+                }
+            });
+
+            // X labels (first, middle, last)
+            ctx.fillStyle = '#8b9bb4';
+            const labelIndices = [0, Math.floor(coords.length / 2), coords.length - 1];
+            [...new Set(labelIndices)].forEach(i => {
+                const c = coords[i];
+                const offset = i === coords.length - 1 ? -46 : (i === 0 ? 0 : -22);
+                ctx.fillText(c.time, Math.max(pad.left, c.x + offset), h - 6);
+            });
+        }
+
+        function addLog(message, type = '') {
+            const log = document.getElementById('logSection');
+            const time = new Date().toTimeString().slice(0, 8);
+            const line = document.createElement('div');
+            line.className = 'log-line ' + type;
+            line.innerHTML = `<span class="ts">${time}</span>${escapeHtml(message)}`;
+            log.appendChild(line);
+            log.scrollTop = log.scrollHeight;
+            while (log.children.length > 60) log.removeChild(log.firstChild);
+        }
+
+        window.addEventListener('resize', () => drawChart(lastTimeline));
+        window.addEventListener('DOMContentLoaded', () => {
+            loadInterfaces();
+            drawChart([]);
+        });
+    </script>
+</body>
+</html>
